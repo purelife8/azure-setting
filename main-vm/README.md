@@ -14,7 +14,7 @@ Azure上で常設する個人用メインVMの構成と設定手順を記録す�
 
 IPAと統合DNSのインストーラーは成功し、内部サブネット向けのfirewalld設定も完了した。
 UTF-8修正後の`check`は成功。IdMサービス、時刻同期、DNS正引き・LDAP SRV・外部転送をローカルで確認済み。
-Kerberos管理者認証と別VMからの疎通は確認待ち。
+Kerberos管理者認証とIPA CLIの動作も確認済み。別VMからの疎通は確認待ち。
 リモートデスクトップと共有ストレージは構築予定。
 
 ## 構成
@@ -77,7 +77,7 @@ Kerberos管理者認証と別VMからの疎通は確認待ち。
 - [x] スクリプトで時刻同期などIPAの導入条件を確認
 - [x] IPAサーバーと統合DNSのインストーラーが成功
 - [x] UTF-8修正後、IdMサービス・時刻同期・ローカルDNSの動作を確認
-- [ ] `kinit admin`と`ipa user-find`でKerberos管理者認証を確認
+- [x] `kinit admin`と`ipa user-find`でKerberos管理者認証を確認
 - [ ] 逆引き名とIPAのFQDNの整合性を確認
 - [ ] DNS構築後、VNet・クライアント側の名前解決を設定
 - [ ] IPAユーザー・グループ・sudo権限・SSH公開鍵を設定
@@ -265,11 +265,32 @@ ipa user-find
 `kinit`ではIPAの`admin`パスワードを入力する。Directory Managerや`azureadmin`のパスワードとは別。
 `klist`の`Default principal`が`admin@LAB.TEST`であることと、`ipa user-find`の成功を確認する。
 
+### IPA管理者認証の確認結果（2026-12-06）
+
+通常のSSHユーザー`azureadmin`で、`sudo`を付けずに次を実行し、成功した。
+
+```bash
+export LC_ALL=C.UTF-8
+kinit admin
+klist
+ipa user-find
+```
+
+- `klist`の`Default principal`：`admin@LAB.TEST`
+- Kerberosチケットキャッシュ：`KCM:1000`
+- 取得したTGTのサービスプリンシパル：`krbtgt/LAB.TEST@LAB.TEST`
+- `ipa user-find`：`1 user matched`、`admin`を取得
+- `admin`の`Account disabled`：`False`
+
+現在のIPA登録ユーザーは初期管理者`admin`のみ。
+`azureadmin`はOSのローカル管理ユーザーであり、このIPAユーザー一覧とは別に管理する。
+普段使うIPAユーザー、SSH公開鍵、sudo権限、GUIログインの設定は今後行う。
+
 ### 検証範囲
 
 Bash構文、ヘルプ・引数の処理、hosts整形のフィクスチャ検証を実施。
 minosではパッケージ導入・IdMインストーラーの成功・firewalld設定・UTF-8修正後のローカルチェック成功を確認済み。
-Kerberos管理者認証と、別VMからの通信は確認待ち。
+Kerberos管理者認証とIPA CLIも確認済み。別VMからの通信は確認待ち。
 
 ## OSの初期設定
 
@@ -365,7 +386,8 @@ minos.lab.test
 ### IPAとDNS
 
 RHEL IdM／FreeIPAと統合DNSのインストールは完了した。
-IdMサービスとDNSのローカルチェックは成功。Kerberos管理者認証を確認してからユーザー管理とクライアント設定を進める。
+IdMサービス、DNSのローカルチェック、Kerberos管理者認証、IPA CLIの動作は確認済み。
+次に普段使うユーザーを作成し、クライアント設定を進める。
 
 VNetのDNS参照先をminosに変更する作業は、IPAのDNSが起動し、名前解決を検証してから行う。
 IPAやDNSの受信許可は必要な内部ネットワークを対象に設定する。
