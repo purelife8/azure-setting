@@ -80,7 +80,8 @@ Kerberos管理者認証とIPA CLIの動作も確認済み。別VMからの疎通
 - [x] `kinit admin`と`ipa user-find`でKerberos管理者認証を確認
 - [ ] 逆引き名とIPAのFQDNの整合性を確認
 - [ ] DNS構築後、VNet・クライアント側の名前解決を設定
-- [ ] ホスト側の公開鍵SSH・SSSD期限チェック・ホーム自動作成を設定
+- [x] ホスト側の公開鍵SSH・SSSD期限チェック・ホーム自動作成を設定
+- [ ] 設定変更後、別ターミナルからazureadminで新しいSSH接続を確認
 - [ ] 受け取った公開鍵でIPAユーザー`asano`を作成し、本人の初回SSHでパスワード変更を検証
 - [ ] IPAグループ・sudo権限・SSH公開鍵を設定
 - [ ] GUIとリモートデスクトップを設定
@@ -385,7 +386,8 @@ minos.lab.test
 
 ## 公開鍵SSHと初回パスワード変更
 
-採用する登録フローは次のとおり。以下のスクリプトは更新済みだが、**この初回SSHフローはminos上ではまだ未検証**。
+採用する登録フローは次のとおり。minosでホスト設定スクリプトの適用は成功した。
+**別ターミナルからの管理者再接続と、本人の初回SSHフローはまだ未検証。**
 Bash構文、管理者側処理のモック検証（本人として認証しないことを含む）、設定ファイルの再適用・既存設定維持をローカルで検証済み。
 
 1. 登録希望者が手元でSSH鍵を作成し、管理者へ**公開鍵だけ**を渡す。
@@ -436,6 +438,26 @@ SSSDやPAMの実設定によっては調整が必要なため、設定チェッ�
 
 SSH/SSSDファイルは`/var/backups/minos-ssh-onboarding/run.XXXXXXXX/`へ保存する。
 適用中のコマンドエラーでは該当ファイルを戻す。パッケージ追加とホーム自動作成機能は自動で取り消さない。
+
+### ホスト設定の適用結果（2026-12-06）
+
+minosで`sudo bash configure-ssh-onboarding.sh apply`が`Configuration applied.`まで完了した。
+
+| 確認項目 | 実行結果 |
+| --- | --- |
+| SSSD | `sssd-tools` 2.9.4、導入済み |
+| ホーム作成用パッケージ | `oddjob-mkhomedir`導入済み |
+| SSSD設定検証 | 適用前・適用後ともvalidatorの指摘0件 |
+| SSSD追加設定 | `/etc/sssd/conf.d/99-minos-onboarding.conf`を読み込み |
+| SSH公開鍵認証 | `pubkeyauthentication yes`、`authenticationmethods publickey` |
+| SSHパスワード認証 | `passwordauthentication no` |
+| PAM | `usepam yes` |
+| IPA公開鍵取得 | `/usr/bin/sss_ssh_authorizedkeys %u`、実行ユーザー`nobody` |
+| ホーム自動作成 | authselectの`with-mkhomedir`を設定し、oddjobd起動処理も完了 |
+| サービス反映 | SSSD再起動とsshd再読み込みを含む処理が正常終了 |
+
+ここまでで確認できたのは設定の適用と有効設定の検査。
+新しいazureadminのSSH接続、asanoの初回変更強制、変更後の鍵だけでの再接続は、別途実機検証する。
 
 ### IPAユーザーasanoの作成（管理者）
 
