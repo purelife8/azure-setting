@@ -13,7 +13,8 @@ Azure上で常設する個人用メインVMの構成と設定手順を記録す�
 - Azure Filesを利用して、Linux VM間でホームディレクトリや共用ソフトウェアを共有する。
 
 IPAと統合DNSのインストーラーは成功し、内部サブネット向けのfirewalld設定も完了した。
-導入後の確認は、スクリプトのロケール指定によるエラーで停止。UTF-8への修正後、再確認待ち。
+UTF-8修正後の`check`は成功。IdMサービス、時刻同期、DNS正引き・LDAP SRV・外部転送をローカルで確認済み。
+Kerberos管理者認証と別VMからの疎通は確認待ち。
 リモートデスクトップと共有ストレージは構築予定。
 
 ## 構成
@@ -75,7 +76,9 @@ IPAと統合DNSのインストーラーは成功し、内部サブネット向�
 - [x] FQDNとIPv4のhosts設定を確認
 - [x] スクリプトで時刻同期などIPAの導入条件を確認
 - [x] IPAサーバーと統合DNSのインストーラーが成功
-- [ ] UTF-8修正後、IdMサービス・DNS・Kerberosの動作を確認
+- [x] UTF-8修正後、IdMサービス・時刻同期・ローカルDNSの動作を確認
+- [ ] `kinit admin`と`ipa user-find`でKerberos管理者認証を確認
+- [ ] 逆引き名とIPAのFQDNの整合性を確認
 - [ ] DNS構築後、VNet・クライアント側の名前解決を設定
 - [ ] IPAユーザー・グループ・sudo権限・SSH公開鍵を設定
 - [ ] GUIとリモートデスクトップを設定
@@ -111,7 +114,7 @@ RHEL内のNIC設定はDHCPのままにする。Azure側で予約したIPをDHCP�
 ## Bashスクリプトでのセットアップ
 
 [setup-minos.sh](setup-minos.sh)に、ホスト名設定からIPA・統合DNSの構築と確認までをまとめている。
-minosでIPAインストーラーの成功とfirewalld設定を確認済み。導入後の確認処理はUTF-8修正後の再実行待ち。
+minosでIPAインストーラーの成功とfirewalld設定を確認済み。UTF-8修正後の`check`も成功。
 GUI、Azure Files、Azureの課金設定、NSG、VNetのDNS参照先はこのスクリプトでは変更しない。
 
 ### 取得と実行
@@ -231,11 +234,42 @@ ipa user-find
 `getent hosts`に表示される`fe80::...`はIPv6のリンクローカルアドレスであり、上記の文字コードエラーとは別。
 スクリプトは`getent ahostsv4`で`172.16.0.4`に解決することを別途確認している。
 
+### minosでのローカル確認結果（2026-12-06）
+
+`sudo bash setup-minos.sh check`が`Local checks passed.`で完了した。
+
+| 確認項目 | 結果 |
+| --- | --- |
+| ホスト名とIPv4の名前解決 | `minos.lab.test`、`172.16.0.4`の検証を通過 |
+| IdMサービス | Directory Server、Kerberos、DNS、HTTP、CAなど、表示された全サービスが`RUNNING` |
+| 時刻同期 | chronyの`Leap status: Normal`、同期判定も成功 |
+| DNS正引き | `172.16.0.4`宛てのUDP/TCP両方のAレコード確認が成功 |
+| LDAP SRVレコード | `_ldap._tcp.lab.test`の確認が成功 |
+| 外部DNS転送 | 外部ホストのAレコードを取得できた |
+| 逆引きの表示 | `minos.internal.cloudapp.net.` |
+
+逆引きはAzure側の名前を返しており、IPAのFQDN`minos.lab.test`とは異なる。
+インストール画面は既存PTRを検出して`No reverse zone`を選択していた。
+現在の`check`は逆引き結果の表示だけを行うため、この成功で正引き・逆引きの一致まで確認できたとは扱わない。
+IPA側の逆引きゾーンを用意するかは、クライアント設定を進める際に検討する。
+
+次に、minosの通常のSSHユーザーで管理者認証を確認する。`sudo`は付けない。
+
+```bash
+export LC_ALL=C.UTF-8
+kinit admin
+klist
+ipa user-find
+```
+
+`kinit`ではIPAの`admin`パスワードを入力する。Directory Managerや`azureadmin`のパスワードとは別。
+`klist`の`Default principal`が`admin@LAB.TEST`であることと、`ipa user-find`の成功を確認する。
+
 ### 検証範囲
 
 Bash構文、ヘルプ・引数の処理、hosts整形のフィクスチャ検証を実施。
-minosではパッケージ導入・IdMインストーラーの成功とfirewalld設定を確認済み。
-UTF-8修正後のIdM動作確認、DNS疎通、別VMからの通信は確認待ち。
+minosではパッケージ導入・IdMインストーラーの成功・firewalld設定・UTF-8修正後のローカルチェック成功を確認済み。
+Kerberos管理者認証と、別VMからの通信は確認待ち。
 
 ## OSの初期設定
 
@@ -331,7 +365,7 @@ minos.lab.test
 ### IPAとDNS
 
 RHEL IdM／FreeIPAと統合DNSのインストールは完了した。
-IdMサービス、DNS、Kerberos認証を確認してからユーザー管理とクライアント設定を進める。
+IdMサービスとDNSのローカルチェックは成功。Kerberos管理者認証を確認してからユーザー管理とクライアント設定を進める。
 
 VNetのDNS参照先をminosに変更する作業は、IPAのDNSが起動し、名前解決を検証してから行う。
 IPAやDNSの受信許可は必要な内部ネットワークを対象に設定する。
