@@ -105,6 +105,100 @@ Azure Portalで次の順に開く。
 
 RHEL内のNIC設定はDHCPのままにする。Azure側で予約したIPをDHCP経由で受け取る。
 
+## Bashスクリプトでのセットアップ
+
+[setup-minos.sh](setup-minos.sh)に、ホスト名設定からIPA・統合DNSの構築と確認までをまとめている。
+スクリプトの保存とローカル検証は実施済み。**minosでの実行・導入成功はまだ確認していない。**
+GUI、Azure Files、Azureの課金設定、NSG、VNetのDNS参照先はこのスクリプトでは変更しない。
+
+### 取得と実行
+
+minosのSSHターミナルで取得する。Azure Cloud Shellでは実行しない。
+
+```bash
+mkdir -p ~/azure-setting/main-vm
+cd ~/azure-setting/main-vm
+curl -fLo setup-minos.sh \
+  https://raw.githubusercontent.com/purelife8/azure-setting/main/main-vm/setup-minos.sh
+```
+
+内容を確認し、順番に実行する。実行権限の付与は不要。
+
+```bash
+# ホスト名、/etc/hosts、cloud-initによる設定維持
+sudo bash setup-minos.sh hostname
+
+# IPA・統合DNSを対話形式で導入
+sudo bash setup-minos.sh ipa
+
+# 導入後のローカル動作確認
+sudo bash setup-minos.sh check
+```
+
+引数なし、または`--help`ではヘルプだけを表示し、設定を変更しない。
+
+### 各段階の処理
+
+| 段階 | 処理 |
+| --- | --- |
+| `hostname` | RHEL 8.10・x64・IPを確認し、既存ファイルをバックアップ。FQDNとhostsを設定し、cloud-initによる上書きを防止 |
+| `ipa` | `idm:DL1`の有効化、`dnf distro-sync`、DNSプロファイルと必要パッケージの導入、chrony同期確認、IPAインストーラー起動、firewalld設定、ローカル確認 |
+| `check` | ホスト名、IdMサービス、時刻同期状態、DNSのA・LDAP SRV・外部転送を確認し、逆引き結果を表示 |
+
+ホスト名設定前のファイルは`/var/backups/minos-setup/<UTC時刻>/`に保存する。
+既存のlocalhost・無関係なホストのエントリを残し、minosの旧エントリを整理する。
+cloud-initがある場合は`/etc/cloud/cloud.cfg.d/99-minos-hostname.cfg`でホスト名とhostsの維持を設定する。
+
+IPAの段階では以下の構成を使用する。
+
+- ホスト名：`minos.lab.test`、ドメイン：`lab.test`、レルム：`LAB.TEST`
+- サーバーIP：`172.16.0.4`
+- DNS転送先：Azure提供DNSの`168.63.129.16`
+- CA：IPAの内蔵CA、逆引きゾーン：インストーラーで自動検出
+- DNSSEC検証：この検証環境では無効
+- 時刻同期：既存のchrony設定を維持し、同期確認後にIPAへ`--no-ntp`を指定
+
+Directory ManagerとIPAの`admin`のパスワードはインストーラーの入力欄で設定する。
+両者は別アカウントであり、`azureadmin`とも別。パスワードはスクリプトに埋め込まない。
+インストーラーの確認画面では、ドメイン・IP・転送先を確認して進める。
+`ipa`の処理はパッケージ更新も行うため、完了まで時間がかかる場合がある。
+
+### ファイアウォールと導入後の作業
+
+firewalldが停止している場合は標準SSHサービス（TCP 22）を許可してから有効にする。
+IPAとDNSは、NICの所属ゾーンに送信元`172.16.0.0/24`のrich ruleを追加する。
+既存のfirewalldルールは削除せず、再読み込みも行わない。既存ルールの監査・整理は別途行う。
+
+NSGでも内部クライアントから次の通信が可能であることを確認する。
+
+| 送信元 | プロトコル | minos宛てのポート |
+| --- | --- | --- |
+| `172.16.0.0/24` | TCP | 53、80、88、389、443、464、636 |
+| `172.16.0.0/24` | UDP | 53、88、464 |
+
+スクリプトの`check`はローカル確認であり、別VMからの到達性を保証するものではない。
+構築後は別VMから`172.16.0.4`へのDNS照会などを検証し、その後VNetや各クライアントのDNS参照先を変更する。
+インストーラーがminos自身のリゾルバーを設定する場合があるため、OS側のDNS設定も確認する。
+
+導入成功後、minosでIPA管理者としての認証を確認する。
+
+```bash
+kinit admin
+ipa user-find
+kdestroy
+```
+
+ホスト名段階はIPA導入前なら再実行できる。既存の`/etc/ipa/default.conf`を検出した場合、
+`hostname`と`ipa`は停止し、既存環境を自動で変更・再インストールしない。
+導入途中に失敗した場合も自動アンインストールは行わない。
+`/var/log/ipaserver-install.log`とエラーを確認してから復旧する。
+
+### 検証範囲
+
+Bash構文、ヘルプ・引数の処理、hosts整形のフィクスチャ検証を実施。
+Azure上のRHELでのパッケージ導入・IdM構築・ネットワーク疎通は未検証。
+実行結果を確認してから上の作業状況を更新する。
+
 ## OSの初期設定
 
 以下は **minosにSSH接続したターミナル** で実行する。
