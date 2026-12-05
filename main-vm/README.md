@@ -80,7 +80,8 @@ Kerberos管理者認証とIPA CLIの動作も確認済み。別VMからの疎通
 - [x] `kinit admin`と`ipa user-find`でKerberos管理者認証を確認
 - [ ] 逆引き名とIPAのFQDNの整合性を確認
 - [ ] DNS構築後、VNet・クライアント側の名前解決を設定
-- [ ] 普段使うIPAユーザー`asano`を作成し、初回パスワード変更・認証を確認
+- [ ] ホスト側の公開鍵SSH・SSSD期限チェック・ホーム自動作成を設定
+- [ ] 受け取った公開鍵でIPAユーザー`asano`を作成し、本人の初回SSHでパスワード変更を検証
 - [ ] IPAグループ・sudo権限・SSH公開鍵を設定
 - [ ] GUIとリモートデスクトップを設定
 - [ ] Azure Filesによる共有を構築
@@ -382,50 +383,129 @@ minos.lab.test
 
 これはminos自身のローカルな名前解決の設定であり、ほかのVM向けのDNS設定は別途必要。
 
-## 普段使うIPAユーザー：asano（作成待ち）
+## 公開鍵SSHと初回パスワード変更
 
-ログイン名を`asano`に決定した。以下は作成手順であり、まだminosでの作成成功は確認していない。
+採用する登録フローは次のとおり。以下のスクリプトは更新済みだが、**この初回SSHフローはminos上ではまだ未検証**。
+Bash構文、管理者側処理のモック検証（本人として認証しないことを含む）、設定ファイルの再適用・既存設定維持をローカルで検証済み。
+
+1. 登録希望者が手元でSSH鍵を作成し、管理者へ**公開鍵だけ**を渡す。
+2. 管理者が公開鍵をIPAへ登録し、ユーザーと初期パスワードを作成する。
+3. 作成後、管理者がログイン名・接続先・初期パスワードを本人へ個別に通知する。
+4. 本人が秘密鍵を使って、対話端末付きのSSHで初回接続する。
+5. 公開鍵の確認後、初期パスワードの入力と新しいパスワードへの変更を必須にする。
+6. 変更後は公開鍵でSSH接続し、設定したパスワードはRDPなどで使用する。
+
+管理者は本人に代わって`kinit asano`を実行しない。実行すると通知前に初回変更の要求を消費してしまう。
+初期パスワードを作成するのはIPA管理者とし、Directory Managerによる直接のパスワード設定は使用しない。
+
+### SSHホスト側の設定（管理者、初回のみ）
+
+IPAの初期パスワード期限切れだけでは、公開鍵SSHで変更が必ず強制されるとは限らない。
+SSSD 2.9以降のIPAアクセス設定を利用し、鍵認証後もパスワード期限をチェックする。
+
+```ini
+[domain/lab.test]
+ipa_access_order = expire,pwd_expire_policy_renew
+ldap_pwd_policy = mit_kerberos
+```
+
+`access_provider=ipa`を維持し、IPAのHBACを引き続き使用する。
+この設定は初回だけでなく、通常のパスワード有効期限切れにも適用される。
+将来のLinuxクライアントにも、同じ期限チェックとPAM設定が必要。
+
+[configure-ssh-onboarding.sh](configure-ssh-onboarding.sh)はminos専用のホスト設定スクリプト。
+SSSD 2.9以上・authselectのsssdプロファイル・IPA構成を確認し、以下を設定する。
+
+- SSH認証は公開鍵のみ。PAMのアカウント検査とパスワード変更処理は有効にする。
+- IPAからの公開鍵取得に`sss_ssh_authorizedkeys`を使う。既存のローカルauthorized_keysも維持する。
+- SSSDで`expire,pwd_expire_policy_renew`を有効にする。
+- oddjobとauthselectのホーム自動作成を有効にする。
+- SSH/SSSDの設定ファイルをバックアップし、構文と有効設定を検証してサービスへ反映する。
+
+**現在のazureadminのSSH接続を開いたまま**、minos上で実行する。
+
+```bash
+curl -fLo configure-ssh-onboarding.sh \
+  https://raw.githubusercontent.com/purelife8/azure-setting/main/main-vm/configure-ssh-onboarding.sh
+sudo bash configure-ssh-onboarding.sh apply
+```
+
+適用後、まず別のターミナルからazureadminで新しくSSH接続できることを確認する。
+その後asanoの初回接続を検証する。元の管理者接続は検証完了まで閉じない。
+SSSDやPAMの実設定によっては調整が必要なため、設定チェックの成功だけで初回強制変更の実機検証済みとは扱わない。
+
+SSH/SSSDファイルは`/var/backups/minos-ssh-onboarding/run.XXXXXXXX/`へ保存する。
+適用中のコマンドエラーでは該当ファイルを戻す。パッケージ追加とホーム自動作成機能は自動で取り消さない。
+
+### IPAユーザーasanoの作成（管理者）
+
+ログイン名は`asano`。まだ作成成功の実機出力は確認していない。
 
 | 項目 | 設定値 |
 | --- | --- |
 | IPAログイン名 | `asano` |
 | 表示名 | `Hiroyoshi Asano` |
 | Kerberosプリンシパル | `asano@LAB.TEST` |
-| ホームディレクトリの属性 | `/home/asano` |
+| ホームディレクトリ | `/home/asano` |
 | ログインシェル | `/bin/bash` |
 
-[create-asano.sh](create-asano.sh)で作成と認証確認を行う。
-minosのSSHターミナルで、通常の`azureadmin`ユーザーから`sudo`を付けずに実行する。
+受け取った公開鍵をminos上の`~/asano.pub`などに置く。秘密鍵は受け取らない。
+管理者の通常のSSHセッションで`sudo`を付けずに実行する。
 
 ```bash
-cd ~/azure-setting/main-vm
 curl -fLo create-asano.sh \
   https://raw.githubusercontent.com/purelife8/azure-setting/main/main-vm/create-asano.sh
-bash create-asano.sh create
+bash create-asano.sh create ~/asano.pub
 ```
 
-入力の順序は次のとおり。
+IPAのadminパスワードで認証し、asanoの初期パスワードを設定する（確認で2回）。
+スクリプトは公開鍵の形式とフィンガープリントを確認してから登録し、初期パスワードをファイルやGitへ保存しない。
+最後にIPA属性と`id asano`を確認する。**本人としてのパスワード認証や変更は行わない。**
+管理者の初期パスワード通知は手動で行う。
 
-1. `kinit admin@LAB.TEST`でIPA管理者のパスワードを入力する。
-2. `ipa user-add`でasanoの初期パスワードを設定する（確認のため2回）。
-3. `kinit asano@LAB.TEST`でasanoの初期パスワードを入力する。
-4. 初回パスワード変更を要求されたら、新しい普段使いのパスワードを設定する。
-5. `klist`に`asano@LAB.TEST`が表示され、`id asano`がUID/GIDを取得できることを確認する。
-
-管理者が設定した初期パスワードは、既定では初回利用時に変更が要求される。
-Directory ManagerやIPAの`admin`とは別のパスワードを設定する。
-パスワードはスクリプトやGitに保存しない。
-
-作成後の認証で失敗した場合は、作成を繰り返さず、次の確認段階だけを再実行する。
+管理者側でユーザー属性を確認し直す場合：
 
 ```bash
 bash create-asano.sh check
 ```
 
-`create`は同名ユーザーが存在するとIPAのエラーで停止し、既存パスワードを変更しない。
-このスクリプトはIPAユーザーを作成し、Kerberos認証とOSのユーザー検索を確認する。
-ホームディレクトリの属性設定は実ディレクトリの作成とは別。ホームの自動作成、SSH公開鍵、sudo権限、GUIログインは次の段階で設定する。
-ユーザー・権限・ホームの作成を伴う処理は、実行結果を確認してから作業状況に反映する。
+既存のasanoへ公開鍵だけを追加する場合（既存キーとパスワードは維持する）：
+
+```bash
+bash create-asano.sh add-key ~/asano.pub
+```
+
+すでに旧スクリプトで初期パスワードを変更済みで、初回変更の流れを改めて検証する場合は、
+管理者が意図して初期パスワードを再設定し、本人へ通知する。
+
+```bash
+export LC_ALL=C.UTF-8
+kinit admin
+ipa passwd asano
+```
+
+`create`は同名ユーザーがあると停止し、自動でパスワードをリセットしない。
+
+### 初回SSH接続（本人）
+
+本人のPCから接続する。次のプレースホルダーは実際の秘密鍵と接続先に置き換える。
+
+```bash
+ssh -t -i /path/to/private-key asano@PUBLIC_IP
+```
+
+画面で求められたら、通知された初期パスワード、新しいパスワード、確認用の新しいパスワードを入力する。
+文言や再入力の回数はPAMの実設定によって異なる。変更後に切断された場合は同じSSHコマンドで再接続する。
+初回は`scp`、SFTP、VS Code Remote SSH、`ssh -N`のトンネルではなく、通常の対話SSHで行う。
+管理者が代わりに`kinit asano`を行う手順にはしない。
+
+次の両方を満たすことを実機で確認してから運用開始する。
+
+- 初期パスワードが期限切れの状態では、変更を完了せずに通常のシェルを使えない。
+- 変更後に再接続すると、IPAパスワードを入力せず公開鍵だけでログインできる。
+
+公開鍵ログインで期限チェックを回避できてしまった場合は、動作確認を成功とせずSSSD/PAMを調査する。
+sudo権限とRDPは、この初回ログインを確認した後で設定・検証する。
 
 ## 今後の構築方針
 
@@ -461,6 +541,9 @@ Azure Filesを使って`/home`と共用ソフトウェアを共有する予定�
 公開用の接続例にはプレースホルダーを使い、Azureの出力を保存する際も内容を確認する。
 
 ## 参考資料
+
+- [SSSD 2.9.0の変更点（ipa_access_order）](https://sssd.io/release-notes/sssd-2.9.0.html)
+- [SSSD公式：sssd-ipaのオプション](https://github.com/SSSD/sssd/blob/master/src/man/sssd-ipa.5.xml)
 
 - [Azure NICのIPアドレス設定](https://learn.microsoft.com/en-us/azure/virtual-network/ip-services/virtual-network-network-interface-addresses)
 - [AzureのRed Hat Update Infrastructure（RHUI）](https://learn.microsoft.com/ja-jp/azure/virtual-machines/workloads/redhat/redhat-rhui)
