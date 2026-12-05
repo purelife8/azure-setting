@@ -4,7 +4,8 @@
 set -Eeuo pipefail
 set +x
 umask 022
-export LC_ALL=C
+# IPA Python tools require UTF-8 even when the calling shell uses C/ASCII.
+export LC_ALL=C.UTF-8
 
 readonly FQDN=minos.lab.test
 readonly SHORT_NAME=minos
