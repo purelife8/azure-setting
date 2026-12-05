@@ -81,7 +81,7 @@ Kerberos管理者認証とIPA CLIの動作も確認済み。別VMからの疎通
 - [ ] 逆引き名とIPAのFQDNの整合性を確認
 - [ ] DNS構築後、VNet・クライアント側の名前解決を設定
 - [x] ホスト側の公開鍵SSH・SSSD期限チェック・ホーム自動作成を設定
-- [ ] 設定変更後、別ターミナルからazureadminで新しいSSH接続を確認
+- [x] 設定変更後、別ターミナルからazureadminで新しいSSH接続を確認
 - [ ] 受け取った公開鍵でIPAユーザー`asano`を作成し、本人の初回SSHでパスワード変更を検証
 - [ ] IPAグループ・sudo権限・SSH公開鍵を設定
 - [ ] GUIとリモートデスクトップを設定
@@ -387,7 +387,8 @@ minos.lab.test
 ## 公開鍵SSHと初回パスワード変更
 
 採用する登録フローは次のとおり。minosでホスト設定スクリプトの適用は成功した。
-**別ターミナルからの管理者再接続と、本人の初回SSHフローはまだ未検証。**
+別ターミナルからazureadminの新しいSSH接続も確認済み。
+**本人の初回SSHでの強制変更と、変更後の鍵だけでの再接続はまだ未検証。**
 Bash構文、管理者側処理のモック検証（本人として認証しないことを含む）、設定ファイルの再適用・既存設定維持をローカルで検証済み。
 
 1. 登録希望者が手元でSSH鍵を作成し、管理者へ**公開鍵だけ**を渡す。
@@ -457,7 +458,8 @@ minosで`sudo bash configure-ssh-onboarding.sh apply`が`Configuration applied.`
 | サービス反映 | SSSD再起動とsshd再読み込みを含む処理が正常終了 |
 
 ここまでで確認できたのは設定の適用と有効設定の検査。
-新しいazureadminのSSH接続、asanoの初回変更強制、変更後の鍵だけでの再接続は、別途実機検証する。
+設定変更後、別ターミナルからazureadminの新しいSSH接続に成功した。
+asanoの初回変更強制と、変更後の鍵だけでの再接続は、別途実機検証する。
 
 ### IPAユーザーasanoの作成（管理者）
 
@@ -472,6 +474,17 @@ minosで`sudo bash configure-ssh-onboarding.sh apply`が`Configuration applied.`
 | ログインシェル | `/bin/bash` |
 
 受け取った公開鍵をminos上の`~/asano.pub`などに置く。秘密鍵は受け取らない。
+今回の1人用環境で、同じPCから同じVMに接続する既存のazureadmin用の鍵をasanoにも使う場合は、
+minos上のazureadminの公開鍵を次のように作業用ファイルへコピーできる。
+
+```bash
+cp ~/.ssh/authorized_keys ~/asano.pub
+```
+
+この例はauthorized_keysにオプションなしの公開鍵が1つだけある場合を想定する。
+`create-asano.sh`が公開鍵の形式・件数を検査し、複数行や不適切な形式なら作成前に停止する。
+別の鍵を使う場合は、本人から受け取ったその公開鍵を`~/asano.pub`に置く。
+秘密鍵は本人のPCに保持する。
 管理者の通常のSSHセッションで`sudo`を付けずに実行する。
 
 ```bash
