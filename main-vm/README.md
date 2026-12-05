@@ -3,7 +3,7 @@
 Azure上で常設する個人用メインVMの構成と設定手順を記録する。
 利用人数は1人。設定を変更した際は、このREADMEの構成値と作業状況を更新する。
 
-最終更新：2026-12-05
+最終更新：2026-12-06
 
 ## 目的と役割
 
@@ -12,7 +12,9 @@ Azure上で常設する個人用メインVMの構成と設定手順を記録す�
 - パブリックIPを持たない一時的なLinux・Windows VMへの接続拠点にする。
 - Azure Filesを利用して、Linux VM間でホームディレクトリや共用ソフトウェアを共有する。
 
-IPA、リモートデスクトップ、共有ストレージは構築予定。現時点で稼働確認が済んでいるのはOSとSSH接続まで。
+IPAと統合DNSのインストーラーは成功し、内部サブネット向けのfirewalld設定も完了した。
+導入後の確認は、スクリプトのロケール指定によるエラーで停止。UTF-8への修正後、再確認待ち。
+リモートデスクトップと共有ストレージは構築予定。
 
 ## 構成
 
@@ -58,7 +60,7 @@ IPA、リモートデスクトップ、共有ストレージは構築予定。�
 | 対応するIP | `172.16.0.4` |
 
 `lab.test`は内部の検証環境で使用する。公開DNSへの登録や独自ドメインの購入は行わない。
-名前の採用は決定済みだが、ホスト名・hostsファイルの設定結果は確認待ち。
+ホスト名とIPv4の名前解決は、スクリプトの確認処理を通過済み。
 
 ## 作業状況
 
@@ -70,9 +72,10 @@ IPA、リモートデスクトップ、共有ストレージは構築予定。�
 - [x] プライベートIPを `172.16.0.4` に固定
 - [x] 内部ドメインとFQDNを決定
 - [ ] 作成後のVMサイズ・ディスク・ライセンス属性を照合
-- [ ] FQDNとhostsファイルの設定結果を確認
-- [ ] 時刻同期などIPAの導入条件を確認
-- [ ] IPAサーバーと統合DNSを構築
+- [x] FQDNとIPv4のhosts設定を確認
+- [x] スクリプトで時刻同期などIPAの導入条件を確認
+- [x] IPAサーバーと統合DNSのインストーラーが成功
+- [ ] UTF-8修正後、IdMサービス・DNS・Kerberosの動作を確認
 - [ ] DNS構築後、VNet・クライアント側の名前解決を設定
 - [ ] IPAユーザー・グループ・sudo権限・SSH公開鍵を設定
 - [ ] GUIとリモートデスクトップを設定
@@ -108,7 +111,7 @@ RHEL内のNIC設定はDHCPのままにする。Azure側で予約したIPをDHCP�
 ## Bashスクリプトでのセットアップ
 
 [setup-minos.sh](setup-minos.sh)に、ホスト名設定からIPA・統合DNSの構築と確認までをまとめている。
-スクリプトの保存とローカル検証は実施済み。**minosでの実行・導入成功はまだ確認していない。**
+minosでIPAインストーラーの成功とfirewalld設定を確認済み。導入後の確認処理はUTF-8修正後の再実行待ち。
 GUI、Azure Files、Azureの課金設定、NSG、VNetのDNS参照先はこのスクリプトでは変更しない。
 
 ### 取得と実行
@@ -193,11 +196,46 @@ kdestroy
 導入途中に失敗した場合も自動アンインストールは行わない。
 `/var/log/ipaserver-install.log`とエラーを確認してから復旧する。
 
+### 導入後のUTF-8エラーからの再開
+
+2026-12-06、IPAインストーラーは成功したが、続く`ipactl status`で次のエラーが発生した。
+
+```text
+SystemEncodingError: System encoding must be UTF-8, 'ascii' is not supported.
+```
+
+原因は旧スクリプトの`export LC_ALL=C`。`export LC_ALL=C.UTF-8`に修正した。
+**IPAの再インストールは不要。** 保存済みのスクリプトを最新版に更新し、`check`だけを実行する。
+`git clone`済みなら`git pull --ff-only`で更新する。curlで取得した場合は以下を使用する。
+
+```bash
+curl -fLo setup-minos.sh \
+  https://raw.githubusercontent.com/purelife8/azure-setting/main/main-vm/setup-minos.sh
+sudo bash setup-minos.sh check
+```
+
+一時的にサービス状態だけ確認する場合は、次のコマンドを使用する。
+
+```bash
+sudo env LC_ALL=C.UTF-8 ipactl status
+```
+
+IPAのCLIもUTF-8環境で使用する。通常のSSHシェルが非UTF-8の場合は、現在のセッションで次を実行する。
+
+```bash
+export LC_ALL=C.UTF-8
+kinit admin
+ipa user-find
+```
+
+`getent hosts`に表示される`fe80::...`はIPv6のリンクローカルアドレスであり、上記の文字コードエラーとは別。
+スクリプトは`getent ahostsv4`で`172.16.0.4`に解決することを別途確認している。
+
 ### 検証範囲
 
 Bash構文、ヘルプ・引数の処理、hosts整形のフィクスチャ検証を実施。
-Azure上のRHELでのパッケージ導入・IdM構築・ネットワーク疎通は未検証。
-実行結果を確認してから上の作業状況を更新する。
+minosではパッケージ導入・IdMインストーラーの成功とfirewalld設定を確認済み。
+UTF-8修正後のIdM動作確認、DNS疎通、別VMからの通信は確認待ち。
 
 ## OSの初期設定
 
@@ -248,7 +286,7 @@ sudo reboot
 SSH接続はいったん切れる。起動を待ってPCから再接続する。
 再起動後のSSH再接続は確認済み。
 
-### ホスト名の設定（結果確認待ち）
+### ホスト名の設定（実施済みの手順）
 
 ```bash
 sudo hostnamectl set-hostname minos.lab.test
@@ -292,8 +330,8 @@ minos.lab.test
 
 ### IPAとDNS
 
-RHEL IdM／FreeIPAでLinuxユーザーを管理し、統合DNSで`lab.test`を管理する予定。
-時刻同期、名前解決、必要なポートを確認してからインストールする。
+RHEL IdM／FreeIPAと統合DNSのインストールは完了した。
+IdMサービス、DNS、Kerberos認証を確認してからユーザー管理とクライアント設定を進める。
 
 VNetのDNS参照先をminosに変更する作業は、IPAのDNSが起動し、名前解決を検証してから行う。
 IPAやDNSの受信許可は必要な内部ネットワークを対象に設定する。
