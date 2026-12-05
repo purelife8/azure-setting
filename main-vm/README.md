@@ -1138,10 +1138,18 @@ sudo権限とRDPは、この初回ログインを確認した後で設定・検�
 のシェルに到達した。
 これにより、公開鍵受付 → 管理者による初期パスワード設定 → 本人の初回SSHでの強制変更 → 再接続、という登録フローを実機確認済みとする。
 
-## asanoのsudo（本人のパスワードで認証、設定・実機確認待ち）
+## asanoのsudo（本人のパスワードで認証、権限拒否を調査中）
 
 [configure-asano-sudo.sh](configure-asano-sudo.sh)でIPAのsudoルールを作成する。
-このスクリプトは保存・ローカル検証済み。minosでの実行と、asanoからのsudo成功はまだ確認していない。
+スクリプトを実行したとの報告はあるが、asanoからのsudoは次の権限エラーで失敗した。
+IPA側ルールの実値と、minosのNSS・SSSD sudo連携を照合して原因を調査する。sudo成功は未確認。
+
+```text
+[sudo] password for asano:
+asano is not allowed to run sudo on minos. This incident will be reported.
+```
+
+この表示はsudo権限の判定での拒否を示す。ルール作成スクリプトの完了・ルール内容・クライアントの参照設定を確認し、パスワードの再設定で解決したとは扱わない。
 
 | 項目 | 設定値 |
 | --- | --- |
