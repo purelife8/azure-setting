@@ -90,6 +90,104 @@ Kerberos管理者認証とIPA CLIの動作も確認済み。別VMからの疎通
 - [ ] Azure Filesによる共有を構築
 - [ ] NSGとOSファイアウォールの最終設定を記録
 
+## ユーザー登録（共通スクリプト）
+
+新しいユーザーの登録には、[create-user.sh](create-user.sh)を使用する。
+ユーザー作成・公開鍵登録・初期パスワード設定・任意のsudo権限付与を1つにまとめた。
+対象ユーザー名を指定でき、asano以外にも使用できる。
+実行場所は、IPAと初回SSHの期限チェックを設定済みの`minos.lab.test`。
+
+### 対話形式
+
+管理者のazureadminでminosにSSH接続し、スクリプト全体には`sudo`を付けずに実行する。
+
+```bash
+curl -fLo create-user.sh \
+  https://raw.githubusercontent.com/purelife8/azure-setting/main/main-vm/create-user.sh
+bash create-user.sh
+```
+
+未指定の項目を順に入力する。
+
+1. ログイン名
+2. 名（First name）
+3. 姓（Last name）
+4. 受け取った公開鍵のファイルパス（例：`/home/azureadmin/tanaka.pub`）
+5. minosでsudo権限を与えるか：`yes`または`no`（Enterのみなら`no`）
+
+続いてIPAのadminパスワードで認証し、新しいユーザーの初期パスワードを確認を含めて2回入力する。
+sudoありの場合はキャッシュ更新にOSのsudoを使用するため、管理者のOS側sudo認証も必要になる場合がある。
+初期パスワードはIPAの入力欄で設定し、コマンド引数やGitには保存しない。通知は管理者から本人へ個別に行う。
+
+### 引数指定：sudoあり
+
+次は新規ユーザーの例。ユーザー名・氏名・公開鍵ファイルは実際の登録希望者の値へ置き換える。
+
+```bash
+bash create-user.sh \
+  --user tanaka --first Taro --last Tanaka \
+  --key /home/azureadmin/tanaka.pub --sudo yes
+```
+
+### 引数指定：sudoなし
+
+```bash
+bash create-user.sh \
+  --user suzuki --first Hanako --last Suzuki \
+  --key /home/azureadmin/suzuki.pub --sudo no
+```
+
+`--sudo`を省略した場合は、その項目を対話で選択する。`--help`で使用方法を表示する。
+
+| 項目 | 動作 |
+| --- | --- |
+| ログイン名 | 小文字英字で開始し、英数字・ピリオド・ハイフン・アンダースコア、最大32文字 |
+| ホーム | `/home/ログイン名`、初回ログイン時の作成は設定済みのoddjobが担当 |
+| シェル | `/bin/bash` |
+| 公開鍵 | 1つのOpenSSH公開鍵を検査してIPAに登録。秘密鍵・複数行・authorized_keysオプション付きの入力は拒否 |
+| `--sudo yes` | `minos-ログイン名-admin`を作成し、minos上で全コマンドのsudoを許可。本人のパスワード認証が必要 |
+| `--sudo no` | このスクリプトではユーザー用sudoルールを作成しない |
+| sudoの反映 | yesの場合、作成後にSSSDのsudoキャッシュ更新・SSSD再起動・`sudo -l -U ログイン名`を実行 |
+
+最終的なsudo権限は、グループや別の既存ルールも含めて判定される。
+noは既存ポリシーからの権限を剥奪する指定ではない。
+
+### 作成後とエラー時
+
+管理者は本人として`kinit`を実行せず、初期パスワードを本人へ通知する。
+本人は初回に`ssh -t`で接続し、通知された初期パスワードから自分のパスワードへ変更する。
+以後のSSHは公開鍵で接続し、sudoありのユーザーはsudo実行時に本人のIPAパスワードを入力する。
+
+既存のIPAユーザー、同名のローカルユーザー、sudoありを選択した際の同名ルールを検出した場合は停止する。
+既存ユーザーのパスワードや公開鍵を上書きする用途では使用しない。
+asanoは作成・動作確認済みのため、このスクリプトで作り直す必要はない。
+
+ユーザー作成後にsudoの設定やキャッシュ更新で停止した場合は、ユーザーを削除せず、作成済みであることと調査コマンドを表示する。
+再度作成しようとせず、`ipa user-show ログイン名 --all`と`ipa sudorule-show minos-ログイン名-admin --all`で状態を確認して、不足した処理を補う。
+キャッシュ更新だけが必要な場合は、管理者側で次を実行する。
+
+```bash
+sudo sss_cache -R -d lab.test
+sudo systemctl restart sssd
+sudo -l -U ログイン名
+```
+
+### 検証と既存スクリプト
+
+汎用版はBash構文と、IPA・sudoをモックに置き換えたオフラインテストで検証する。
+sudo有無、対話入力、既存アカウントの保護、部分失敗、初回パスワード変更を消費しないことを対象にしている。
+汎用版による別ユーザーの実機作成はまだ未検証。使用するIPAコマンド、SSH初回変更、sudoとキャッシュ更新はasanoの個別構築時に実機確認済み。
+
+```bash
+python3 -m unittest discover -s main-vm/tests -p test_create_user.py -v
+```
+
+テストはリポジトリのルートで実行する。Python 3・Bash・ssh-keygenを使用し、IPAやsudoの実処理は呼び出さない。
+
+既存の`create-asano.sh`と`configure-asano-sudo.sh`は、asano専用の既存構築・保守用として残す。
+新規ユーザーの登録では、上記の`create-user.sh`を使用する。
+以下に残すasano専用の作成・sudo手順は、初回構築時の記録を含む。
+
 ## Azure側の設定確認
 
 以下は **Azure Cloud ShellのBash** で実行する。minos上でAzure CLIを実行する前提ではない。
