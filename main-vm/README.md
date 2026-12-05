@@ -80,7 +80,8 @@ Kerberos管理者認証とIPA CLIの動作も確認済み。別VMからの疎通
 - [x] `kinit admin`と`ipa user-find`でKerberos管理者認証を確認
 - [ ] 逆引き名とIPAのFQDNの整合性を確認
 - [ ] DNS構築後、VNet・クライアント側の名前解決を設定
-- [ ] IPAユーザー・グループ・sudo権限・SSH公開鍵を設定
+- [ ] 普段使うIPAユーザー`asano`を作成し、初回パスワード変更・認証を確認
+- [ ] IPAグループ・sudo権限・SSH公開鍵を設定
 - [ ] GUIとリモートデスクトップを設定
 - [ ] Azure Filesによる共有を構築
 - [ ] NSGとOSファイアウォールの最終設定を記録
@@ -380,6 +381,51 @@ minos.lab.test
 ```
 
 これはminos自身のローカルな名前解決の設定であり、ほかのVM向けのDNS設定は別途必要。
+
+## 普段使うIPAユーザー：asano（作成待ち）
+
+ログイン名を`asano`に決定した。以下は作成手順であり、まだminosでの作成成功は確認していない。
+
+| 項目 | 設定値 |
+| --- | --- |
+| IPAログイン名 | `asano` |
+| 表示名 | `Hiroyoshi Asano` |
+| Kerberosプリンシパル | `asano@LAB.TEST` |
+| ホームディレクトリの属性 | `/home/asano` |
+| ログインシェル | `/bin/bash` |
+
+[create-asano.sh](create-asano.sh)で作成と認証確認を行う。
+minosのSSHターミナルで、通常の`azureadmin`ユーザーから`sudo`を付けずに実行する。
+
+```bash
+cd ~/azure-setting/main-vm
+curl -fLo create-asano.sh \
+  https://raw.githubusercontent.com/purelife8/azure-setting/main/main-vm/create-asano.sh
+bash create-asano.sh create
+```
+
+入力の順序は次のとおり。
+
+1. `kinit admin@LAB.TEST`でIPA管理者のパスワードを入力する。
+2. `ipa user-add`でasanoの初期パスワードを設定する（確認のため2回）。
+3. `kinit asano@LAB.TEST`でasanoの初期パスワードを入力する。
+4. 初回パスワード変更を要求されたら、新しい普段使いのパスワードを設定する。
+5. `klist`に`asano@LAB.TEST`が表示され、`id asano`がUID/GIDを取得できることを確認する。
+
+管理者が設定した初期パスワードは、既定では初回利用時に変更が要求される。
+Directory ManagerやIPAの`admin`とは別のパスワードを設定する。
+パスワードはスクリプトやGitに保存しない。
+
+作成後の認証で失敗した場合は、作成を繰り返さず、次の確認段階だけを再実行する。
+
+```bash
+bash create-asano.sh check
+```
+
+`create`は同名ユーザーが存在するとIPAのエラーで停止し、既存パスワードを変更しない。
+このスクリプトはIPAユーザーを作成し、Kerberos認証とOSのユーザー検索を確認する。
+ホームディレクトリの属性設定は実ディレクトリの作成とは別。ホームの自動作成、SSH公開鍵、sudo権限、GUIログインは次の段階で設定する。
+ユーザー・権限・ホームの作成を伴う処理は、実行結果を確認してから作業状況に反映する。
 
 ## 今後の構築方針
 
