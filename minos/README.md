@@ -7,6 +7,10 @@ Azure PortalでRHEL 9.8（BYOS）のVM「minos」を作成する手順。
 
 以下の設定値は作成時の画面で確認したもの。イメージの提供状況やPortalの表示は変更されることがある。
 
+## 関連手順
+
+- [IdMサーバー導入](idm-server.md)：統合DNS・統合CAの構成、Azure VNetのDNS設定、導入後の確認。
+
 ## 1. 構成
 
 | 項目 | 設定 |
