@@ -5,6 +5,9 @@
 RHEL 9.8のminosへ、統合DNS・統合CA付きのRed Hat Identity Management（IdM）サーバーを新規導入する。
 VMの作成は[作成・再作成手順](README.md)を参照する。本書は新規構築用であり、構築済みサーバーでインストーラーを再実行するための手順ではない。
 
+導入後は[Azure Filesの構築と自動マウント](azure-files.md)、
+[IdMユーザー作成・共有ホーム・SSH公開鍵](idm-users.md)へ進む。
+
 ## 1. 構成
 
 | 項目 | 設定 |
